@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import {
-  Navigate, Outlet, Route, Routes, useNavigate, useParams,
+  Navigate,
+  Outlet,
+  Route,
+  Routes,
+  useNavigate,
+  useParams,
+  useLocation,
 } from "react-router-dom";
 
 import { api, waitForRun } from "./api";
@@ -27,23 +33,35 @@ function RunShell() {
     let alive = true;
     setRun(null);
     setError(null);
-    waitForRun(runId, (r) => { if (alive) setRun(r); })
-      .then((r) => { if (alive) setRun(r); })
-      .catch((e) => { if (alive) setError(String(e.message ?? e)); });
-    return () => { alive = false; };
+    waitForRun(runId, (r) => {
+      if (alive) setRun(r);
+    })
+      .then((r) => {
+        if (alive) setRun(r);
+      })
+      .catch((e) => {
+        if (alive) setError(String(e.message ?? e));
+      });
+    return () => {
+      alive = false;
+    };
   }, [runId]);
 
   if (error) {
     return (
       <Layout run={null}>
-        <div className="p-8"><Banner tone="error" title="Could not load this run">{error}</Banner></div>
+        <div className="p-8">
+          <Banner tone="error" title="Could not load this run">
+            {error}
+          </Banner>
+        </div>
       </Layout>
     );
   }
   if (!run || run.status === "queued" || run.status === "running") {
     return (
       <Layout run={run}>
-        <div className="flex h-full items-center justify-center">
+        <div className="flex min-h-[60vh] items-center justify-center">
           <Spinner label={run ? `Run is ${run.status}…` : "Loading run…"} />
         </div>
       </Layout>
@@ -53,25 +71,45 @@ function RunShell() {
     return (
       <Layout run={run}>
         <div className="p-8">
-          <Banner tone="error" title="This run failed">{run.error}</Banner>
+          <Banner tone="error" title="This run failed">
+            {run.error}
+          </Banner>
         </div>
       </Layout>
     );
   }
-  return <Layout run={run}><Outlet context={run} /></Layout>;
+  return (
+    <Layout run={run}>
+      <Outlet context={run} />
+    </Layout>
+  );
 }
 
-function Layout({ run, children }: { run: RunDetail | null; children: React.ReactNode }) {
+function Layout({
+  run,
+  children,
+}: {
+  run: RunDetail | null;
+  children: React.ReactNode;
+}) {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
   return (
-    <div className="flex h-screen overflow-hidden">
+    <div className="workspace">
       <Rail run={run} />
-      <main className="flex min-w-0 grow flex-col overflow-y-auto">{children}</main>
+      <main className="min-w-0">{children}</main>
     </div>
   );
 }
 
 function StandaloneLayout() {
-  return <Layout run={null}><Outlet /></Layout>;
+  return (
+    <Layout run={null}>
+      <Outlet />
+    </Layout>
+  );
 }
 
 export default function App() {
@@ -80,7 +118,10 @@ export default function App() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    api.capabilities().then(setCaps).catch((e) => setCapsError(String(e.message ?? e)));
+    api
+      .capabilities()
+      .then(setCaps)
+      .catch((e) => setCapsError(String(e.message ?? e)));
   }, []);
 
   if (capsError) {
@@ -90,7 +131,13 @@ export default function App() {
           <Banner tone="error" title="Cannot reach the API">
             {capsError}
             <div className="mt-2 font-mono text-[11.5px]">
-              Start it with: uvicorn api.main:app --reload
+              Check that the calibration service is running.{" "}
+              <button
+                className="underline"
+                onClick={() => window.location.reload()}
+              >
+                Try again
+              </button>
             </div>
           </Banner>
         </div>
@@ -100,7 +147,9 @@ export default function App() {
   if (!caps) {
     return (
       <Layout run={null}>
-        <div className="flex h-full items-center justify-center"><Spinner label="Connecting…" /></div>
+        <div className="flex min-h-[60vh] items-center justify-center">
+          <Spinner label="Connecting…" />
+        </div>
       </Layout>
     );
   }
@@ -108,7 +157,12 @@ export default function App() {
   return (
     <Routes>
       <Route element={<StandaloneLayout />}>
-        <Route path="/" element={<NewRun caps={caps} onStarted={(id) => navigate(`/runs/${id}`)} />} />
+        <Route
+          path="/"
+          element={
+            <NewRun caps={caps} onStarted={(id) => navigate(`/runs/${id}`)} />
+          }
+        />
         <Route path="/leaderboard" element={<Leaderboard caps={caps} />} />
       </Route>
       <Route path="/runs/:runId" element={<RunShell />}>

@@ -40,14 +40,14 @@ with sync_playwright() as pw:
     page.goto(BASE, wait_until="networkidle")
     page.wait_for_selector("text=New run", timeout=30000)
     check("page loads", page.locator("h1").first.inner_text() == "New run")
-    check("capabilities reached the UI", page.locator("text=random_forest").count() > 0)
+    check("capabilities reached the UI", page.locator("text=Random forest").count() > 0)
     check("imbalance warning is present",
-          "flags nothing still scores" in page.locator("body").inner_text())
+          "Rare outcomes" in page.locator("body").inner_text())
     page.screenshot(path=f"{SHOTS}/01-new-run.png", full_page=True)
 
     # Bump the row count so isotonic is not excluded by the sample-size rule.
     page.fill('input[type="number"] >> nth=0', "6000")
-    page.click("text=Run calibration")
+    page.get_by_role("button", name="Run calibration").click()
 
     print("\nRun execution")
     page.wait_for_url("**/runs/**", timeout=30000)
@@ -55,6 +55,14 @@ with sync_playwright() as pw:
     check("run completed and the overview rendered", True)
 
     # --------------------------------------------------------------- overview
+    page.wait_for_selector(".lab .plot button")
+    page.locator(".lab .plot button").first.click()
+    check("probability group can be inspected", "0–" in page.locator("#range").inner_text())
+    switch = page.locator("#theme")
+    theme = switch.get_attribute("aria-checked")
+    switch.click()
+    check("theme changes", switch.get_attribute("aria-checked") != theme)
+    switch.click()
     print("\nOverview")
     body = page.locator("body").inner_text()
     check("advisor made a recommendation", "Advisor recommends" in body)
