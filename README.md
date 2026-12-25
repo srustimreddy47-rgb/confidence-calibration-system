@@ -1,114 +1,76 @@
 # Confidence Calibration System
 
-**When your model says 90%, is it right 90% of the time?**
+[![Tests and builds](https://github.com/srustimreddy47-rgb/confidence-calibration-system/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/srustimreddy47-rgb/confidence-calibration-system/actions/workflows/tests.yml)
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/srustimreddy47-rgb/confidence-calibration-system)
 
-Most classifiers — especially tree ensembles — overstate their confidence. Accuracy and AUC never
-notice, because both only care about *ranking*. But when the probability itself gets multiplied by
-money, shown to a patient, or fed into a cutoff rule, a number that says 0.90 and means 0.60 is a
-live business risk.
+**When a model predicts a 70% chance of an event, how often does it actually happen?**
 
-This framework measures that gap, fixes it, and proves the fix on a test set no calibrator ever saw.
+Calibrate groups predictions from a binary classifier by probability and compares each group with observed outcomes. Try a built-in dataset or upload a labeled CSV, compare four calibration methods, and see why the Advisor might recommend keeping the original model.
 
-![Overview](docs/02-overview.png)
+[Quick start](#quick-start) · [First experiment](#first-experiment) · [Sample results](#sample-results) · [Developer setup](#developer-setup) · [Verification](#verification)
 
----
+![Model lab in dark mode showing a drop in average calibration error from 10.98% to 2.65% on synthetic data](docs/model-lab-dark.png)
 
-## What makes this different
+## Quick start
 
-Existing tools — scikit-learn's `CalibratedClassifierCV`, netcal, uncertainty-toolbox — all do the
-same thing: **you pick a method, they apply it.** None of them decide for you, and none of them
-refuse.
+### GitHub Codespaces
 
-This one does. It is a rule engine with safety constraints, and it will tell you *not* to calibrate.
-
-### 1. It rejects the lowest-scoring method on purpose
-
-Picking `min(ECE)` is the obvious strategy and it is wrong, because ECE is a weighted **average** —
-it dilutes a catastrophic failure in one narrow confidence band across all the buckets that were
-fine. MCE, the single worst bucket, catches exactly what ECE hides.
-
-So the Advisor excludes any method whose worst bucket is both bad in absolute terms
-(`MCE > 0.5`) and more than `2×` the safest alternative — regardless of how good its average is.
-The escape hatch is measured against **the best safe alternative**, not the uncalibrated baseline,
-because the question worth answering is *"is this risky method dramatically better than the safe
-option I'd otherwise pick?"* — not *"is it better than doing nothing?"* Measured against the
-baseline, the guardrail goes nearly inert on exactly the badly-miscalibrated models it exists to
-protect.
-
-The usual suspect is isotonic regression: it is non-parametric, so on limited data it can build narrow
-steps supported by a handful of points — a good average with a bad tail. (In this repo's saved runs
-the MCE rule never actually had to reject a method; it is a unit-tested safeguard, not a headline
-result. The data-size rule *does* fire — see below.)
-
-### 2. It catches models that score well by accident
+Open the Codespaces link above and create a codespace on `main`. In **Terminal**, run these commands from the repository root.
 
 ```bash
-python stress_imbalance.py
+cp -n .env.example .env
+docker compose up --build
 ```
 
-The last case in that script is synthetic data with **0.69% positives** (the script asks for 0.17%,
-but label noise lifts the realised rate; it prints the realised number). A random forest with
-AUC 0.59 — barely better than a coin flip — scored on the held-out test split:
+The first command creates the file Docker Compose expects and preserves any existing settings. No API key is required for the demo.
 
-```
-Uncalibrated    ECE 0.00174   MCE 0.2413   AUC 0.5865   res_ratio 2.46%
+1. Wait for the build to finish. Repeated `GET /api/health` entries with `200 OK` mean the API is responding.
+2. Open **Ports** beside **Terminal**. On the **8000** row, click the forwarded address or **Open in Browser**. Keep visibility **Private**.
+3. If the row is missing after startup, click **Forward a Port** and enter `8000`.
 
-ADVISOR -> Uncalibrated
-  ! Do not read the grade on this run as a pass.
-    Fix discrimination first (features, class weighting, resampling),
-    then re-check calibration.
-```
+Leave the terminal running while you use the app. Press **Ctrl+C** to stop. To pick up new changes on `main`, run `git pull --ff-only origin main` and then `docker compose up --build` again.
 
-**ECE 0.0017 is an A grade.** At that base rate, a model that never flags anything is right 99.3%
-of the time, and its stated confidence is technically honest. Every calibration metric waves it
-through. The rule that says *"ECE below 0.02, you're fine, don't calibrate"* fires on exactly this
-case and short-circuits before anything else is checked.
+### Local Docker
 
-Only the Brier **resolution** term catches it — *does the model actually separate the classes?* — so
-Rule 1 is gated on it. The subtlety is that raw resolution can't be thresholded: it is bounded above
-by `base_rate × (1 − base_rate)`, so at a 0.69% base rate resolution physically cannot exceed
-~0.0069, and any absolute floor rejects every model on imbalanced data. The framework uses
-`resolution / uncertainty` instead — a scale-free 0–1 ratio meaning *what fraction of the available
-signal did the model capture?* Here: 2.46%.
+With Git and Docker Compose installed, run the following in a macOS or Linux terminal.
 
-### 3. It catches a conformal guarantee that is true and useless
-
-Conformal prediction answers a different question — not *"is 80% right 80% of the time"* but *"give
-me a set of labels that provably contains the truth 90% of the time."* Including `{fraud, not
-fraud}`, which means *"I don't know, send this to a human."*
-
-The standard marginal version hits its target and hides a failure (uncalibrated random forest,
-6,000 synthetic rows, LAC score, α = 0.1; reproduce it on the Conformal screen or with
-`calib-framework run --n-samples 6000 --model random_forest --conformal [--conformal-mondrian]`):
-
-| | Overall | Majority class | Minority class | Avg set size |
-|---|---|---|---|---|
-| Marginal | 91.3% ✅ | 98.7% | **75.5%** ❌ | 1.15 |
-| Mondrian (class-conditional) | 90.3% ✅ | 89.9% ✅ | **91.0%** ✅ | 1.29 |
-
-The 90% promise was being met almost entirely by the easy class. The minority class sat about 15
-points under (75.5% vs a 90% target). Per-class thresholds fix it, and the framework reports the cost honestly:
-sets get larger, so more cases route to a human.
-
-Structurally this is the same trap as finding 2 — an aggregate number looking healthy while the
-minority is failing.
-
----
-
-## Methodology: three splits, not two
-
-A calibrator is itself a fitted model. Fit it on data the classifier already memorised, or evaluate
-it on data the calibrator saw, and the numbers look excellent and mean nothing.
-
-```
-train (60%)        the classifier learns here
-calibration (20%)  the calibrator learns here
-test (20%)         nobody learns here — every reported metric comes from this split
+```bash
+git clone https://github.com/srustimreddy47-rgb/confidence-calibration-system.git
+cd confidence-calibration-system
+cp -n .env.example .env
+docker compose up --build
 ```
 
----
+Open [the app](http://localhost:8000) or [the API documentation](http://localhost:8000/docs). The container serves React and FastAPI together. Compose keeps application data in the `calib-data` volume.
 
-## Results on the default run
+## First experiment
+
+1. On **New run**, keep **Synthetic data**, **6,000 rows**, **Random forest**, and all four methods selected. Click **Run calibration**.
+2. In **Model lab**, switch between **Before** and **After**. The orange line marks the group's mean prediction. The purple bar shows the fraction of positive outcomes. Select a bar to inspect the counts.
+3. Select a method under **Compare methods**. The lowest average error and the Advisor's recommendation can differ. Check the worst group and its sample size before choosing.
+4. Save the results with **Export PDF** or **Metrics CSV**. Use the sun and moon switch to change themes.
+
+For your own data, choose **Upload a CSV** and select **Outcome column**. Use a comma-separated file with a header, feature columns and one outcome column with exactly two classes, such as `0` and `1`. Remove identifiers and any columns that reveal the outcome. Use only data you have permission to upload.
+
+<details>
+<summary>Explore all eight screens</summary>
+
+| Screen | What to look for |
+| --- | --- |
+| [New run](docs/01-new-run.png) | Dataset, model, calibration methods and split sizes |
+| [Overview](docs/02-overview.png) | Interactive probability groups, grades and Advisor reasoning |
+| [Before / After](docs/03-before-after.png) | Which probability ranges changed most |
+| [Threshold explorer](docs/04-threshold.png) | How a cutoff changes precision, recall and flagged cases |
+| [Error analysis](docs/05-errors.png) | Confidence distribution and Brier score decomposition |
+| [Report](docs/06-report.png) | Explanation and its source |
+| [Leaderboard](docs/07-leaderboard.png) | Results across classifiers |
+| [Conformal prediction](docs/08-conformal.png) | Overall and per-class coverage |
+
+</details>
+
+## Sample results
+
+In the [saved synthetic run](results/synthetic_6000_rf/metrics.csv), Beta Calibration reduced expected calibration error (ECE) by about **76%**. ECE averages the absolute gaps between predicted and observed rates, weighting each group by its size. Maximum calibration error (MCE) is the largest gap. Lower values are better for both metrics and for the Brier score.
 
 ```bash
 calib-framework run --n-samples 6000 --model random_forest
@@ -122,54 +84,39 @@ calib-framework run --n-samples 6000 --model random_forest
 | Temperature Scaling | C | 0.0522 | 0.2668 | 0.1131 | 50% |
 | **Beta Calibration** | **B** | **0.0265** | **0.1177** | **0.1074** | **51%** |
 
-**Advisor recommends Beta Calibration** — ECE down 76%, worst bucket down from 0.2834 to 0.1177,
-and resolution ratio held at 51%, so the improvement came from honesty rather than from destroying
-discriminative power. That distinction is what the Brier decomposition
-(`reliability − resolution + uncertainty`, Murphy 1973) exists to make visible.
+Resolution measures how well the groups separate higher-risk cases from lower-risk ones. Here the resolution ratio stayed near 51% while calibration improved. Compare the [Adult and fraud results](results/README.md) for examples where keeping the original probabilities makes sense.
 
-On Breast Cancer Wisconsin the Advisor refuses differently: isotonic is excluded outright because
-only 114 calibration samples are available against a 1000 minimum. A non-parametric method given
-sparse data is a trap, so it never reaches the comparison.
+### How the Advisor chooses
 
-### On real data it often says *"leave it alone"*
+By default the [pipeline](calibration_framework/pipeline.py) uses 60% of rows to train the classifier, 20% to fit calibration methods and 20% to evaluate predictions. The [Advisor](calibration_framework/advisor.py) uses evaluation scores to rank methods. If you use that ranking to select a method, confirm its performance on fresh labeled data.
 
-`results/` also holds saved runs on a public Adult-income dataset and a public credit-card-fraud dataset
-(three models each). On all six, the uncalibrated model already has ECE below 0.02, so the Advisor
-recommends **no calibration**. That is the honest answer, and calibrating would not always help:
-on fraud / random forest, Platt scaling moved ECE from 0.0003 to 0.0017 and roughly doubled the
-worst-bucket error (0.33 → 0.69). See [`results/README.md`](results/README.md).
+1. If the original ECE is below 0.02, the Advisor usually recommends keeping the model. A resolution ratio below 10% flags weak separation even when average error looks good.
+2. It excludes isotonic regression with fewer than 1,000 calibration examples.
+3. It flags methods with MCE above 0.5 and more than twice the safest alternative's MCE. A reduction in ECE of at least 60% over the best safe alternative can override exclusion with a warning.
+4. It selects the lowest ECE among remaining candidates. Treat gaps based on fewer than 30 observations per group with caution.
 
----
+### Two ways averages can mislead
 
-## The Advisor's rules
+**Rare outcomes.** In the [imbalance stress test](stress_imbalance.py), only 0.69% of cases were positive. ECE was just 0.00174, yet the resolution ratio was 2.46% and ROC AUC was 0.5865. A model can predict a low probability for almost everyone and still miss the people at greatest risk.
 
-All thresholds are named constants in `advisor.py` and are surfaced live in the UI, so the interface
-cannot drift from the engine.
+**Coverage by class.** In a 6,000-row random forest example with a 90% coverage target, conformal prediction included the true label in 91.3% of prediction sets overall but only 75.5% for the minority class. Class-conditional calibration raised minority coverage to 91%, with 90.3% overall coverage. The tradeoff was a larger mean set size, from 1.15 to 1.29 labels.
 
-| # | Rule | Constant |
-|---|---|---|
-| 1 | ECE already below this → recommend **no calibration**… | `WELL_CALIBRATED_ECE = 0.02` |
-| 1b | …unless the resolution ratio is below this: then the low ECE is an imbalance artifact, and it is reported as a *modelling* failure | `MIN_RESOLUTION_RATIO_FOR_WELL_CALIBRATED = 0.10` |
-| 2 | Exclude isotonic when the calibration split has fewer samples than this | `MIN_CALIB_SAMPLES_FOR_ISOTONIC = 1000` |
-| 3 | Exclude a method whose worst bucket is dangerous in absolute terms *and* relative to the safest alternative | `MCE_ABSOLUTE_DANGER = 0.5`, `MCE_RISK_RATIO = 2.0` |
-| 3b | …unless it beats **the best safe alternative** by this much — then keep it, with a loud warning | `LARGE_ECE_GAIN_OVERRIDE = 0.60` |
-| 4 | Otherwise: lowest ECE among the methods that survived | — |
+After installing the CLI below, compare the two runs.
 
-MCE is also caveated below `MIN_SAMPLES_PER_BIN_FOR_MCE = 30` — a max over sparse bins is sampling
-noise, not a measurement, and reporting it as one would be dishonest.
+```bash
+calib-framework run --n-samples 6000 --model random_forest --conformal
+calib-framework run --n-samples 6000 --model random_forest --conformal --conformal-mondrian
+```
 
-The leaderboard routes through the same Advisor; each row carries `lowest_ece_method` and
-`advisor_overrode_lowest_ece` so the cost of the safety rules is visible rather than hidden.
+## Developer setup
 
----
-
-## Install and run
+For development without Docker, start at the repository root with Python 3.11 and Node.js 22. Stop any Compose instance using port 8000 first.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt -r requirements-api.txt -r requirements-dashboard.txt
 pip install -e .
-pytest tests/ -q          # 254 passed
+pytest tests/ -q
 ```
 
 **CLI**
@@ -180,11 +127,11 @@ calib-framework run --csv data/yourfile.csv --target outcome --conformal
 calib-framework leaderboard --n-samples 6000
 ```
 
-**Web app** (FastAPI + React)
+**Web app** — Run each line in a separate terminal from the repository root. Activate the virtual environment in terminal 1. Open [Vite](http://localhost:5173) once both servers are ready. Vite forwards API requests to port 8000.
 
 ```bash
 python -m uvicorn api.main:app --reload      # terminal 1
-cd web && npm install && npm run dev         # terminal 2
+cd web && npm ci && npm run dev         # terminal 2
 ```
 
 **Streamlit dashboard**
@@ -207,62 +154,28 @@ print(advice.recommended)
 print(advice.explain())
 ```
 
----
-
 ## Architecture
 
-```
-calibration_framework/   the engine — metrics, methods, pipeline, advisor,
-                         health_report, conformal, narrative, report_export, visualization
-api/                     FastAPI — transport only, no calibration logic
-web/                     React + TypeScript + Tailwind + Recharts
-dashboard/app.py         Streamlit, 7 tabs
-tests/                   254 tests
-```
+The [CLI](calibration_framework/cli.py), [Streamlit dashboard](dashboard/app.py) and [FastAPI backend](api/main.py) share the [Python engine](calibration_framework/). The [React client](web/src/) reads Advisor thresholds from `/api/capabilities`.
 
-**Four interfaces, one `run_pipeline()`.** Nothing outside the engine owns the maths, so the CLI,
-the dashboard, the API and the React client cannot disagree with each other. The Advisor's
-thresholds are served from `/api/capabilities` at runtime rather than duplicated in the frontend —
-an earlier version hardcoded them in TypeScript, and changing a rule in Python left the UI quietly
-displaying the old value.
-
-### The narrative layer
-
-Optional. Advisor output → JSON → a system prompt that explicitly forbids changing the
-recommendation. **The rule engine decides; the language model only writes prose.** The raw dataset
-never leaves the machine — only computed metrics are sent. With no API key configured it falls back
-to the deterministic `AdvisorResult.explain()` text, so a fresh clone works uncredentialed.
-
----
+Optional language model explanations use computed metrics. The Advisor makes the recommendation. Without a key, the app uses a built-in explanation. Review [.env.example](.env.example) before enabling external services and keep your local `.env` out of Git.
 
 ## Known limits
 
-- **Binary classification only.** The CSV loader raises on a target with more than two values.
-- **You need outcomes.** Calibration is an audit of the past. For slow-resolving outcomes like loan
-  defaults, you wait years before you can run it.
-- **Batch, not streaming.** No online calibration or drift monitoring yet.
-- **Calibration ≠ accuracy.** This makes probabilities honest; it does not make a bad model good —
-  and finding 2 is the framework refusing to pretend otherwise.
-- **MCE needs volume.** Below 30 samples per bin it is caveated rather than reported.
-
----
+The app evaluates batches of labeled binary outcomes. It does not monitor live drift. Better calibration can make probabilities more useful without improving classification accuracy.
 
 ## Verification
 
-What was actually run, and what was not:
+The [GitHub Actions workflow](.github/workflows/tests.yml) runs Python checks on 3.9, 3.11 and 3.12, type-checks and builds the React app, and checks that the Docker container serves the API and frontend.
 
-- **254 tests** pass on Python 3.12 and 3.13 from a clean virtual environment.
-- The **React app was driven in a real browser** (Playwright, `web/verify_ui.py`): every screen asserted
-  on rendered values, 0 JavaScript errors, 0 failed requests, and the threshold slider confirmed to
-  change precision. The same suite also runs against the production shape (built bundle served by FastAPI).
-- The **Streamlit dashboard** was driven the same way (`verify_dashboard.py`): all 7 tabs.
-- CLI commands, PDF export (valid `%PDF-`) and CSV export were checked end to end.
-- Dependencies resolve on Python 3.9, 3.11 and 3.14.
-- **Not run:** the GitHub Actions workflow and the Docker image have not been executed on GitHub / a real
-  Docker daemon; their steps were reproduced by hand. The first push will be their first real run.
+For a separate browser check, leave Docker Compose running and open another terminal at the repository root with the Python environment activated. This check saves screenshots in `web/shots/`.
 
----
+```bash
+python -m pip install playwright
+python -m playwright install chromium
+CALIB_UI_BASE=http://127.0.0.1:8000 python web/verify_ui.py
+```
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE)

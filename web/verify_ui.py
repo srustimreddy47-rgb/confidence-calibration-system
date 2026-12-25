@@ -57,7 +57,7 @@ with sync_playwright() as pw:
     # --------------------------------------------------------------- overview
     page.wait_for_selector(".lab .plot button")
     page.locator(".lab .plot button").first.click()
-    check("probability group can be inspected", "0–" in page.locator("#range").inner_text())
+    check("probability group can be inspected", "0–" in page.locator(".lab aside h2").inner_text())
     switch = page.locator("#theme")
     theme = switch.get_attribute("aria-checked")
     switch.click()
