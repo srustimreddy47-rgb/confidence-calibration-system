@@ -129,7 +129,6 @@ nav {
   align-items: center;
 }
 .topbar {
-  max-width: 1350px;
   margin: auto;
   padding: 14px 3%;
   gap: 14px;
@@ -175,7 +174,6 @@ nav {
   text-decoration: underline;
 }
 main {
-  max-width: 1320px;
   margin: auto;
   overflow-wrap: anywhere;
 }
@@ -212,7 +210,6 @@ section h2 {
   letter-spacing: -0.35px;
 }
 .setup {
-  max-width: 1130px;
   margin: auto;
   padding: 36px 32px 64px;
   font-size: 14px;
@@ -848,10 +845,6 @@ dialog {
 #theme {
   border-radius: 40px;
 }
-.topbar {
-  max-width: 1500px;
-  padding-inline: 2%;
-}
 .links a {
   padding-inline: 5px;
 }
@@ -871,5 +864,21 @@ dialog {
     width: 100%;
     flex-wrap: nowrap;
     overflow: auto;
+  }
+}
+
+/* Keep navigation, headings and workspace edges aligned at every width. */
+:root {
+  --page-gutter: clamp(16px, 2vw, 64px);
+}
+.topbar,
+main > header,
+main > .p-8,
+.setup {
+  padding-inline: var(--page-gutter);
+}
+@media (min-width: 1800px) {
+  .choices {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
